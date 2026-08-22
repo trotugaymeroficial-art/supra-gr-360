@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 
 const host = document.querySelector('#viewer');
 const loading = document.querySelector('#loading');
@@ -57,27 +56,59 @@ function liveryMaterial(source, partName) {
     envMapIntensity: 1.65, side: source.side
   });
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPosition;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPosition = position;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBodyPosition;').replace('#include <color_fragment>', `
-      #include <color_fragment>
-      vec3 obsidian = vec3(0.008, 0.010, 0.014);
-      vec3 soulRed = vec3(0.48, 0.006, 0.018);
-      float side = smoothstep(0.48, 0.78, abs(vBodyPosition.x));
-      float h = clamp((vBodyPosition.y - 0.20) / 0.72, 0.0, 1.0);
-      // Nine narrow, uneven vinyl "teeth" across the door/rear-quarter seam.
-      float bands = step(0.57, sin(h * 88.0 + sin(h * 31.0) * 1.7));
-      float fineBands = step(0.78, sin(h * 151.0 - 0.8));
-      float taper = (0.045 + 0.20 * pow(abs(sin(h * 17.7)), 5.0)) * bands
-                  + 0.09 * fineBands;
-      float direction = sign(sin(h * 43.0 + 0.6));
-      float boundary = -0.57 + side * taper * direction;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBodyPosition;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBodyPosition = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vBodyPosition;
 
-      // On the roof the teeth run parallel to the car, never diagonally.
-      float roof = smoothstep(1.00, 1.12, vBodyPosition.y) * (1.0 - smoothstep(0.64, 0.78, abs(vBodyPosition.x)));
-      float roofStripe = step(0.38, sin(vBodyPosition.x * 58.0));
-      float roofTip = mix(-0.08, 0.08, roofStripe);
-      boundary = mix(boundary, -0.57 + roofTip, roof);
-      float rearMix = smoothstep(boundary + 0.012, boundary - 0.012, vBodyPosition.z);
+      // A triangular tooth changes the longitudinal colour boundary over a
+      // tightly controlled vertical interval. Keeping every tooth explicit
+      // avoids a repeated/procedural-looking pattern.
+      float tooth(float axis, float centre, float width, float length) {
+        return length * max(1.0 - abs(axis - centre) / width, 0.0);
+      }
+    `).replace('#include <color_fragment>', `
+      #include <color_fragment>
+      vec3 obsidian = vec3(0.006, 0.008, 0.012);
+      vec3 soulRed = vec3(0.56, 0.004, 0.014);
+
+      float y = vBodyPosition.y;
+      float sideBoundary = -0.64;
+      // Red spears advancing from the rear quarter into the door.
+      sideBoundary += tooth(y, 0.29, 0.055, 0.72);
+      sideBoundary += tooth(y, 0.39, 0.075, 0.48);
+      sideBoundary += tooth(y, 0.51, 0.050, 0.82);
+      sideBoundary += tooth(y, 0.62, 0.085, 0.58);
+      sideBoundary += tooth(y, 0.76, 0.060, 0.42);
+      sideBoundary += tooth(y, 0.88, 0.045, 0.28);
+      sideBoundary += tooth(y, 0.97, 0.035, 0.18);
+      // Deep black cuts remain visible inside the red rear quarter.
+      sideBoundary -= tooth(y, 0.34, 0.030, 0.34);
+      sideBoundary -= tooth(y, 0.46, 0.035, 0.28);
+      sideBoundary -= tooth(y, 0.57, 0.040, 0.42);
+      sideBoundary -= tooth(y, 0.70, 0.045, 0.34);
+      sideBoundary -= tooth(y, 0.83, 0.032, 0.24);
+
+      // The overhead reference has its own fore/aft crown: a red rear roof
+      // with long, irregular points aimed towards the black windscreen.
+      float roofBoundary = -0.48;
+      float x = vBodyPosition.x;
+      roofBoundary += tooth(x, -0.53, 0.10, 0.42);
+      roofBoundary += tooth(x, -0.31, 0.07, 0.61);
+      roofBoundary += tooth(x, -0.12, 0.05, 0.38);
+      roofBoundary += tooth(x,  0.05, 0.09, 0.72);
+      roofBoundary += tooth(x,  0.27, 0.06, 0.48);
+      roofBoundary += tooth(x,  0.48, 0.11, 0.33);
+      roofBoundary -= tooth(x, -0.42, 0.055, 0.25);
+      roofBoundary -= tooth(x, -0.02, 0.040, 0.31);
+      roofBoundary -= tooth(x,  0.38, 0.050, 0.22);
+
+      float roof = smoothstep(1.00, 1.10, y)
+                 * (1.0 - smoothstep(0.58, 0.76, abs(x)));
+      float boundary = mix(sideBoundary, roofBoundary, roof);
+      float edge = max(fwidth(vBodyPosition.z) * 1.25, 0.0025);
+      float rearMix = 1.0 - smoothstep(boundary - edge, boundary + edge, vBodyPosition.z);
       diffuseColor.rgb *= mix(obsidian, soulRed, rearMix);
     `);
     if (isHood) shader.fragmentShader = shader.fragmentShader.replace(
@@ -85,82 +116,8 @@ function liveryMaterial(source, partName) {
       'diffuseColor.rgb *= obsidian;'
     );
   };
-  material.customProgramCacheKey = () => `supra-drift-v2-${isHood ? 'hood' : 'body'}`;
+  material.customProgramCacheKey = () => `supra-red-black-v3-${isHood ? 'hood' : 'body'}`;
   return material;
-}
-
-function stickerTexture(lines, options = {}) {
-  const canvas = document.createElement('canvas');
-  canvas.width = options.width || 1024; canvas.height = options.height || 320;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (options.panel) { ctx.fillStyle = options.panel; ctx.fillRect(8, 8, canvas.width - 16, canvas.height - 16); }
-  const rows = Array.isArray(lines) ? lines : [lines];
-  const rowHeight = canvas.height / rows.length;
-  rows.forEach((row, i) => {
-    const entry = typeof row === 'string' ? { text: row } : row;
-    ctx.save();
-    ctx.fillStyle = entry.color || options.color || '#fff';
-    ctx.font = `${entry.italic === false ? '' : 'italic '}900 ${entry.size || Math.floor(rowHeight * .64)}px Arial Narrow, Arial, sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(entry.text, canvas.width / 2, rowHeight * (i + .5), canvas.width * .92);
-    ctx.restore();
-  });
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
-  return texture;
-}
-
-function hoodLogoTexture() {
-  const canvas = document.createElement('canvas'); canvas.width = 1000; canvas.height = 260;
-  const ctx = canvas.getContext('2d');
-  ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-  ctx.font = 'italic 900 92px Arial Narrow, Arial, sans-serif'; ctx.fillText('GR', 245, 112);
-  ctx.font = '900 142px Arial Narrow, Arial, sans-serif'; ctx.fillText('TOYOTA', 620, 112);
-  ctx.fillStyle = '#d8d8d8'; ctx.font = '700 38px Arial Narrow, Arial, sans-serif';
-  ctx.fillText('GAZOO RACING', 610, 211);
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
-  return texture;
-}
-
-function addDecal(mesh, position, rotation, size, texture) {
-  const material = new THREE.MeshPhysicalMaterial({
-    map: texture, transparent: true, alphaTest: .08, depthWrite: false,
-    roughness: .32, metalness: .08, clearcoat: .65, clearcoatRoughness: .2,
-    polygonOffset: true, polygonOffsetFactor: -4, side: THREE.DoubleSide
-  });
-  const decal = new THREE.Mesh(new DecalGeometry(mesh, position, rotation, size), material);
-  decal.renderOrder = 3;
-  carRoot.add(decal);
-}
-
-function applyCompetitionDecals(paintMeshes) {
-  const body = paintMeshes.body;
-  const doorL = paintMeshes.doorL; const doorR = paintMeshes.doorR;
-  if (!body || !doorL || !doorR || !paintMeshes.hood) return;
-  const sideRotation = sign => new THREE.Euler(0, sign * Math.PI / 2, 0);
-  const addSide = (mesh, sign, z, y, w, h, texture) =>
-    addDecal(mesh, new THREE.Vector3(sign * .94, y, z), sideRotation(sign), new THREE.Vector3(w, h, .34), texture);
-
-  const grDoor = stickerTexture([
-    { text: 'GR', color: '#e51b2b', size: 126 },
-    { text: 'TOYOTA GAZOO RACING', size: 72, italic: false }
-  ], { width: 1024, height: 300 });
-  const front = stickerTexture(['Mobil 1  ·  YOKOHAMA', 'HKS  ·  RAYS  ·  ADVAN'], { width: 1024, height: 270 });
-  const motul = stickerTexture([{ text: 'MOTUL', size: 150, italic: false }, { text: 'TRD', size: 96 }], { width: 800, height: 280, panel: '#b90b20' });
-  const rearLow = stickerTexture(['BC RACING  ·  BRIDE  ·  WISEFAB', 'ENDLESS  ·  FUJITSUBO'], { width: 1100, height: 260 });
-  for (const sign of [-1, 1]) {
-    addSide(body, sign, 1.23, .61, .76, .24, front);
-    addSide(sign > 0 ? doorL : doorR, sign, -.12, .59, .94, .32, grDoor);
-    addSide(body, sign, -1.25, .72, .72, .31, motul);
-    addSide(body, sign, -1.48, .39, .82, .18, rearLow);
-  }
-  const hood = hoodLogoTexture();
-  addDecal(paintMeshes.hood, new THREE.Vector3(0, .93, 1.18), new THREE.Euler(-Math.PI / 2, 0, 0), new THREE.Vector3(1.05, .56, .35), hood);
-  const rear = stickerTexture(['GR  ·  MOBIL 1', 'ENDLESS  ·  MOTUL'], { width: 850, height: 250 });
-  addDecal(body, new THREE.Vector3(0, .61, -2.1), new THREE.Euler(0, Math.PI, 0), new THREE.Vector3(.72, .25, .25), rear);
 }
 
 new GLTFLoader().load('./assets/toyota_gr_supra.glb', gltf => {
@@ -185,21 +142,15 @@ new GLTFLoader().load('./assets/toyota_gr_supra.glb', gltf => {
   camera.updateProjectionMatrix();
   controls.minDistance = modelSpan * .15;
   controls.maxDistance = modelSpan * 12;
-  const paintMeshes = {};
   car.traverse(object => {
     if (!object.isMesh) return;
     object.castShadow = !/glass|window|light/i.test(object.name); object.receiveShadow = true;
     const materialName = object.material?.name || '';
     if (/^Paint$/.test(materialName) || /_Paint_Paint_0$/.test(object.name)) {
       object.material = liveryMaterial(object.material, object.name);
-      if (object.name === 'Paint_Paint_0') paintMeshes.body = object;
-      if (object.name === 'DoorLF_Paint_Paint_0') paintMeshes.doorL = object;
-      if (object.name === 'DoorRF_Paint_Paint_0') paintMeshes.doorR = object;
-      if (object.name === 'Hood_Paint_Paint_0') paintMeshes.hood = object;
     }
   });
   car.updateMatrixWorld(true);
-  applyCompetitionDecals(paintMeshes);
   modelLoaded = true;
   setView('threeQuarter', false);
   loading.remove();
