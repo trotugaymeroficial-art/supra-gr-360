@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#07080a">
+  <meta name="description" content="Visor 360° del Toyota GR Supra A90 con librea Obsidian Black y Soul Red.">
+  <title>GR Supra A90 · 360°</title>
+  <link rel="stylesheet" href="./css/styles.css">
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <main id="viewer" aria-label="Visor 3D interactivo del Toyota GR Supra">
+    <header class="brand"><span class="gr">GR</span><div><b>TOYOTA</b><small>SUPRA A90 · 360°</small></div></header>
+    <div id="loading" role="status"><div class="spinner"></div><strong>Cargando GR Supra</strong><span id="progress">0%</span></div>
+    <div id="error" hidden><strong>No se pudo cargar el modelo</strong><span>Comprueba la conexión y vuelve a intentarlo.</span><button type="button" onclick="location.reload()">Reintentar</button></div>
+    <p class="hint" id="hint">Arrastra para girar · Pellizca para ampliar</p>
+    <nav class="views" aria-label="Vistas de cámara">
+      <button data-view="front" type="button">Frontal</button><button data-view="rear" type="button">Trasera</button>
+      <button data-view="left" type="button">Izquierda</button><button data-view="right" type="button">Derecha</button>
+      <button data-view="top" type="button">Superior</button><button data-view="threeQuarter" class="active" type="button">Vista 3/4</button>
+    </nav>
+    <aside class="spec"><i></i><span>OBSIDIAN BLACK</span><i></i><span>SOUL RED</span></aside>
+  </main>
+  <script type="module" src="./js/viewer.js"></script>
+</body>
+</html>
