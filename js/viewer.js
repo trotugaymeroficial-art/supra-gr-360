@@ -49,6 +49,37 @@ const carCenter = new THREE.Vector3();
 const carSize = new THREE.Vector3();
 let modelLoaded = false;
 
+// Build the framing box from the GLB's car meshes only. The first pass finds
+// the exterior envelope; the second accepts the remaining car parts that are
+// physically close to that envelope. This deliberately prevents openable-part
+// rigs with remote vertices (and any future floor, light, helper or decal) from
+// making the on-screen car tiny.
+function measureCar(car) {
+  const exteriorBox = new THREE.Box3();
+  car.traverse(object => {
+    if (!object.isMesh || !object.visible || /decal|helper|floor|ground|light/i.test(object.name)) return;
+    const materialNames = (Array.isArray(object.material) ? object.material : [object.material])
+      .map(material => material?.name || '');
+    if (materialNames.some(name => /^Paint$/.test(name)) || /_Paint_Paint_0$/.test(object.name)) {
+      exteriorBox.expandByObject(object, true);
+    }
+  });
+
+  if (exteriorBox.isEmpty()) return new THREE.Box3().setFromObject(car, true);
+  const envelope = exteriorBox.clone();
+  const padding = exteriorBox.getSize(new THREE.Vector3()).multiplyScalar(.2);
+  envelope.min.sub(padding);
+  envelope.max.add(padding);
+
+  const measured = new THREE.Box3();
+  car.traverse(object => {
+    if (!object.isMesh || !object.visible || /decal|helper|floor|ground|light/i.test(object.name)) return;
+    const partBox = new THREE.Box3().setFromObject(object, true);
+    if (partBox.intersectsBox(envelope)) measured.union(partBox);
+  });
+  return measured.isEmpty() ? exteriorBox : measured;
+}
+
 function liveryMaterial(source, partName) {
   const isHood = /^Hood_Paint_/.test(partName);
   const material = new THREE.MeshPhysicalMaterial({
@@ -123,7 +154,7 @@ function liveryMaterial(source, partName) {
 new GLTFLoader().load('./assets/toyota_gr_supra.glb', gltf => {
   const car = gltf.scene; carRoot.add(car);
   car.updateMatrixWorld(true);
-  const initialBox = new THREE.Box3().setFromObject(car);
+  const initialBox = measureCar(car);
   const center = initialBox.getCenter(new THREE.Vector3());
   // Preserve the GLB's scale and proportions: only put its X/Z centre at the
   // origin and its lowest point on the ground plane.
@@ -131,17 +162,19 @@ new GLTFLoader().load('./assets/toyota_gr_supra.glb', gltf => {
   car.position.y -= initialBox.min.y;
   car.position.z -= center.z;
   car.updateMatrixWorld(true);
-  carBox.setFromObject(car);
+  carBox.copy(measureCar(car));
   carBox.getCenter(carCenter);
   carBox.getSize(carSize);
   const modelSpan = Math.max(carSize.x, carSize.y, carSize.z);
   floor.position.y = carBox.min.y - modelSpan * .004;
-  floor.scale.setScalar(Math.max(carSize.x, carSize.z) / 4);
+  // The platform is decorative and intentionally much smaller than before;
+  // it never participates in measureCar() or any camera calculation.
+  floor.scale.setScalar(Math.max(carSize.x, carSize.z) / 12);
   camera.near = Math.max(modelSpan / 1000, .001);
   camera.far = modelSpan * 100;
   camera.updateProjectionMatrix();
-  controls.minDistance = modelSpan * .15;
-  controls.maxDistance = modelSpan * 12;
+  controls.minDistance = carSize.length() * .5;
+  controls.maxDistance = modelSpan * 4;
   car.traverse(object => {
     if (!object.isMesh) return;
     object.castShadow = !/glass|window|light/i.test(object.name); object.receiveShadow = true;
@@ -176,9 +209,9 @@ function setView(name, animate = true) {
   requestAnimationFrame(move);
 }
 
-// Find the closest camera distance at which every corner of the real model
-// bounding box fits inside 78% of both viewport axes. This accounts for FOV,
-// aspect ratio and the chosen view direction without assuming model units.
+// Find the closest camera distance at which every corner of the measured car
+// fits inside 76% of the viewport. FOV and aspect ratio are both applied, so
+// portrait phones get the same large-but-uncropped composition as desktop.
 function framedPosition(direction) {
   const forward = direction.clone().normalize();
   const cameraUp = Math.abs(forward.dot(camera.up)) > .995
@@ -188,7 +221,7 @@ function framedPosition(direction) {
   const up = new THREE.Vector3().crossVectors(forward, right).normalize();
   const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5));
   const tanH = tanV * camera.aspect;
-  const fill = .78;
+  const fill = .76;
   let distance = 0;
 
   for (let i = 0; i < 8; i++) {
@@ -204,7 +237,7 @@ function framedPosition(direction) {
       towardCamera + Math.abs(corner.dot(up)) / (tanV * fill)
     );
   }
-  return carCenter.clone().addScaledVector(forward, distance * 1.02);
+  return carCenter.clone().addScaledVector(forward, distance);
 }
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
   document.querySelector('.views .active')?.classList.remove('active'); button.classList.add('active'); setView(button.dataset.view);
